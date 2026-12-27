@@ -3,7 +3,11 @@ name: Build ZhiThemes (PS5 14.XX Fork)
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -94,3 +98,18 @@ jobs:
             release/ZhiThemes.elf
             release/ZhiThemes-diag.elf
           if-no-files-found: error
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "ZhiThemes ${{ github.ref_name }}"
+          body: |
+            Unofficial 14.XX fork of [ZhiThemes by Zhi](https://github.com/itsRealZhi/ZhiThemes) (`v0.1.1-alpha`, build 451), built against the latest `ps5-payload-dev/sdk` with PS5 **14.00 – 14.42** kernel offsets (confirmed working on **14.40** with `elnino` + `kstuff-ng`).
+
+            ### Files
+            - **`ZhiThemes.elf`** — standard release payload.
+            - **`ZhiThemes-diag.elf`** — diagnostic build with verbose boot/ShellUI logging for troubleshooting.
+          files: |
+            release/ZhiThemes.elf
+            release/ZhiThemes-diag.elf
