@@ -1,0 +1,96 @@
+name: Build ZhiThemes (PS5 14.XX Fork)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain (LLVM/Clang 18, CMake, Ninja, Python)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang-18 cmake curl \
+            lld-18 llvm-18 make ninja-build pkg-config \
+            python3 python3-pyelftools unzip xz-utils git
+          sudo ln -sf /usr/lib/llvm-18/bin/llvm-config /usr/local/bin/llvm-config
+
+      - name: Install ps5-payload-dev/sdk (latest main with 14.40/14.42) + homebrew libs
+        run: |
+          set -euo pipefail
+          SDK_DIR=/opt/ps5-payload-sdk
+          sudo mkdir -p "${SDK_DIR}"
+          sudo chown -R "$(id -u):$(id -g)" "${SDK_DIR}"
+
+          # 1) Base SDK release zip (provides prebuilt libc++, libc++abi, libunwind)
+          mkdir -p /tmp/sdk-base
+          curl -fsSL --retry 3 -o /tmp/sdk-base/sdk.zip \
+            "https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip"
+          unzip -q -o /tmp/sdk-base/sdk.zip -d /tmp/sdk-base/out
+          BASE_ROOT="$(find /tmp/sdk-base/out -maxdepth 2 -type d -name 'ps5-payload-sdk' | head -1)"
+          cp -a "${BASE_ROOT}/." "${SDK_DIR}/"
+
+          # 2) Prebuilt homebrew libraries (libcurl, OpenSSL, zlib, libpsl, libzstd, libiconv, ca-bundle)
+          mkdir -p /tmp/pacbrew
+          curl -fsSL --retry 3 -o /tmp/pacbrew/dev.tar.gz \
+            "https://github.com/ps5-payload-dev/pacbrew-repo/releases/latest/download/ps5-payload-dev.tar.gz"
+          tar -xzf /tmp/pacbrew/dev.tar.gz -C /tmp/pacbrew
+          HB_DIR="$(find /tmp/pacbrew -type d -name 'homebrew' | head -1)"
+          test -n "${HB_DIR}"
+          mkdir -p "${SDK_DIR}/target/user/homebrew"
+          cp -a "${HB_DIR}/." "${SDK_DIR}/target/user/homebrew/"
+
+          # 3) Overlay latest ps5-payload-dev/sdk from main (includes 14.40 & 14.42 kernel offsets)
+          git clone --depth 1 https://github.com/ps5-payload-dev/sdk.git /tmp/ps5-sdk-src
+          grep -n "0x14400000" /tmp/ps5-sdk-src/crt/kernel.c
+          grep -n "0x14420000" /tmp/ps5-sdk-src/crt/kernel.c
+          export LLVM_CONFIG=/usr/lib/llvm-18/bin/llvm-config
+          export PATH="/usr/lib/llvm-18/bin:${PATH}"
+          make -C /tmp/ps5-sdk-src DESTDIR="${SDK_DIR}" LLVM_BINDIR=/usr/lib/llvm-18/bin install
+
+          # Verify required files are present
+          ls -la "${SDK_DIR}/target/lib/libc++.a"
+          ls -la "${SDK_DIR}/target/user/homebrew/lib/libcurl.a"
+          ls -la "${SDK_DIR}/target/user/homebrew/etc/ca-bundle.crt"
+
+      - name: Normalize shell scripts
+        run: |
+          find . -type f -name "*.sh" -exec sed -i 's/\r$//' {} +
+          chmod +x scripts/build_zhithemes.sh src/scripts/*.sh
+
+      - name: Build ZhiThemes.elf (Release)
+        env:
+          PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+          LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+        run: |
+          export PATH="/opt/ps5-payload-sdk/bin:/usr/lib/llvm-18/bin:${PATH}"
+          ./scripts/build_zhithemes.sh --clean
+          sha256sum release/ZhiThemes.elf
+
+      - name: Build ZhiThemes-diag.elf (Diagnostic build for 14.40 debugging)
+        env:
+          PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+          LLVM_CONFIG: /usr/lib/llvm-18/bin/llvm-config
+        run: |
+          export PATH="/opt/ps5-payload-sdk/bin:/usr/lib/llvm-18/bin:${PATH}"
+          cd src
+          cmake -B build -DZT_DIAG=ON
+          cmake --build build --target zhithemes
+          cp build/bin/ZhiThemes-diag.elf ../release/ZhiThemes-diag.elf
+          sha256sum ../release/ZhiThemes-diag.elf
+
+      - name: Upload built payloads
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZhiThemes-14.XX
+          path: |
+            release/ZhiThemes.elf
+            release/ZhiThemes-diag.elf
+          if-no-files-found: error
