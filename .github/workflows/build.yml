@@ -81,7 +81,7 @@ jobs:
         run: |
           export PATH="/opt/ps5-payload-sdk/bin:/usr/lib/llvm-18/bin:${PATH}"
           cd src
-          cmake -B build -DZT_DIAG=ON
+          cmake -S source -B build -DZT_DIAG=ON
           cmake --build build --target zhithemes
           cp build/bin/ZhiThemes-diag.elf ../release/ZhiThemes-diag.elf
           sha256sum ../release/ZhiThemes-diag.elf
